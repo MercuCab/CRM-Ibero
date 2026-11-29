@@ -1014,6 +1014,19 @@ function fusionarClientesInfo(a, b){
   Object.entries(a||{}).forEach(([num, info])=>{ out[num] = {...(out[num]||{}), ...info}; });
   return out;
 }
+// Info de cliente: cada ficha guarda _ts (fecha/hora del último cambio).
+// Gana la versión más nueva, venga del celular o del programa de escritorio,
+// sin perder campos que solo tenga la otra. Fichas viejas sin _ts: igual que antes.
+function fusionarClientesInfoPorFecha(a, b){
+  const out = {...(b||{})};
+  Object.entries(a||{}).forEach(([num, local])=>{
+    const remoto = out[num];
+    if(!remoto){ out[num] = local; return; }
+    const tl = local?._ts||0, tr = remoto?._ts||0;
+    out[num] = tr > tl ? {...local, ...remoto} : {...remoto, ...local};
+  });
+  return out;
+}
 function fusionarRevisados(a, b){ return {...(b||{}), ...(a||{})}; }
 
 function fsFusionar(base, local, remoto){
@@ -1024,7 +1037,7 @@ function fsFusionar(base, local, remoto){
     case "crm_ibero_devoluciones_v1": return fusionarListaPorFecha(local, remoto);
     case "crm_ibero_cobranzas_v1": return fusionarListaPorId(local, remoto);
     case "crm_ibero_clientes_extra_v1": return fusionarClientesExtra(local, remoto);
-    case "crm_ibero_clientes_info_v1":
+    case "crm_ibero_clientes_info_v1": return fusionarClientesInfoPorFecha(local, remoto);
     case "crm_ibero_descuentos_cliente_v1":
     case "crm_ibero_clientes_renombrados_v1": return fusionarClientesInfo(local, remoto);
     case "crm_ibero_revisados_v1": return fusionarRevisados(local, remoto);
@@ -3857,6 +3870,7 @@ function renderInfoCliente(){
         </select>
       </label></div>
     </div>
+    ${htmlInfoExtraPC(info)}
     <div class="card">
       <div class="card-title">Anotador</div>
       <div class="form-row"><label>Notas sobre este cliente (visibles para quien lo atienda)<textarea id="ci-notas" rows="5" placeholder="Ej: prefiere que lo visiten a la mañana, siempre pide fiado los viernes...">${htmlEsc(info.notas||'')}</textarea></label></div>
@@ -3865,10 +3879,23 @@ function renderInfoCliente(){
   `;
 }
 
+// Datos extra que se cargan desde el programa de escritorio (solo lectura acá)
+const INFO_EXTRA_PC = [["encargado","Encargado / contacto"],["telefono2","Otro teléfono"],["email","Email"],["cuit","CUIT"],["rubro","Rubro"],["horario","Horario de atención"],["entrega","Horario de entrega / recepción"],["ubicacion","Ubicación (link)"]];
+function htmlInfoExtraPC(info){
+  const filas = INFO_EXTRA_PC.filter(([k])=>info[k]).map(([k,t])=>{
+    const v = info[k];
+    const val = k==="ubicacion" && /^https?:\/\//.test(v) ? `<a href="${attrEsc(v)}" target="_blank" rel="noopener">Abrir mapa</a>` : htmlEsc(v);
+    return `<div style="margin:6px 0"><div style="font-size:11.5px;opacity:.65">${t}</div><div>${val}</div></div>`;
+  }).join("");
+  return filas ? `<div class="card"><div class="card-title">Más datos (cargados desde la compu)</div>${filas}</div>` : "";
+}
+
 function guardarInfoCliente(){
   const num = clienteActual?.num;
   if(!num) return;
   CLIENTES_INFO[num] = {
+    ...(CLIENTES_INFO[num]||{}),
+    _ts: Date.now(),
     fantasia: document.getElementById("ci-fantasia").value.trim(),
     razon: document.getElementById("ci-razon").value.trim(),
     direccion: document.getElementById("ci-direccion").value.trim(),
@@ -3910,7 +3937,7 @@ function migrarDatosClienteNum(dia, numViejo, numNuevo){
   if(DEVOLUCIONES[keyViejo]){ DEVOLUCIONES[keyNuevo] = [...(DEVOLUCIONES[keyNuevo]||[]), ...DEVOLUCIONES[keyViejo]]; delete DEVOLUCIONES[keyViejo]; saveDevoluciones(); }
   if(REVISADOS[keyViejo] && !REVISADOS[keyNuevo]){ REVISADOS[keyNuevo] = REVISADOS[keyViejo]; delete REVISADOS[keyViejo]; saveRevisados(); }
   if(BORRADORES[keyViejo] && !BORRADORES[keyNuevo]){ BORRADORES[keyNuevo] = BORRADORES[keyViejo]; delete BORRADORES[keyViejo]; saveBorradores(); }
-  if(CLIENTES_INFO[numViejo]){ CLIENTES_INFO[numNuevo] = {...(CLIENTES_INFO[numNuevo]||{}), ...CLIENTES_INFO[numViejo]}; delete CLIENTES_INFO[numViejo]; saveClientesInfo(); }
+  if(CLIENTES_INFO[numViejo]){ CLIENTES_INFO[numNuevo] = {...(CLIENTES_INFO[numNuevo]||{}), ...CLIENTES_INFO[numViejo], _ts: Date.now()}; delete CLIENTES_INFO[numViejo]; saveClientesInfo(); }
   if(DESCUENTOS_CLIENTE[numViejo]){ DESCUENTOS_CLIENTE[numNuevo] = {...(DESCUENTOS_CLIENTE[numNuevo]||{}), ...DESCUENTOS_CLIENTE[numViejo]}; delete DESCUENTOS_CLIENTE[numViejo]; saveDescuentosCliente(); }
   migrarPasadosCliente(keyViejo, keyNuevo);
 }
