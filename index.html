@@ -1169,7 +1169,8 @@ function clientesDelDia(dia){
     const ov = CLIENTES_RENOMBRADOS[`${dia}-${c.num}`];
     return ov ? {num: ov.num, nom: ov.nom} : c;
   });
-  return [...baseClientes, ...(CLIENTES_EXTRA[dia]||[])];
+  const extras = (CLIENTES_EXTRA[dia]||[]).filter(c=>!CLIENTES_RENOMBRADOS[`${dia}-${c.num}`]?.eliminado);
+  return [...baseClientes, ...extras];
 }
 function esClienteExtra(dia,num){ return (CLIENTES_EXTRA[dia]||[]).some(c=>c.num===num); }
 // Encuentra la clave de CLIENTES_RENOMBRADOS para un num actual: si ya fue
@@ -2670,9 +2671,17 @@ function guardarNuevoCliente(){
   const err = document.getElementById("nc-error");
   if(!num || !nom){ err.textContent = "Completá número y nombre."; return; }
   if(clientesDelDia(dia).some(c=>c.num===num)){ err.textContent = `Ya existe un cliente con el número ${num} el día ${dia}.`; return; }
-  if(!CLIENTES_EXTRA[dia]) CLIENTES_EXTRA[dia] = [];
-  CLIENTES_EXTRA[dia].push({num, nom});
-  saveClientesExtra();
+  const baja = CLIENTES_RENOMBRADOS[`${dia}-${num}`];
+  if(baja?.eliminado){
+    CLIENTES_RENOMBRADOS[`${dia}-${num}`] = {...baja, nom, eliminado:false};
+    saveClientesRenombrados();
+  }
+  const esBase = ((CLIENTES_POR_VENDEDOR[vendedorActual]||{})[dia]||[]).some(c=>c.num===num);
+  if(!esBase){
+    if(!CLIENTES_EXTRA[dia]) CLIENTES_EXTRA[dia] = [];
+    if(!CLIENTES_EXTRA[dia].some(c=>c.num===num)) CLIENTES_EXTRA[dia].push({num, nom});
+    saveClientesExtra();
+  }
   diaActual = dia;
   showScreen("screen-main");
   renderDias();
@@ -2683,12 +2692,13 @@ function guardarNuevoCliente(){
 function eliminarCliente(dia, num){
   const c = clientesDelDia(dia).find(c=>c.num===num);
   confirmarAccion(`¿Eliminar a ${htmlEsc(c?c.nom:num)} de la ruta del ${dia}? Sus pedidos anteriores quedan guardados en el historial.`, ()=>{
+    // La lista de extras se fusiona sumando lo local y lo remoto, así que una baja
+    // sola "resucita" al sincronizar: por eso se marca siempre una baja explícita.
+    CLIENTES_RENOMBRADOS[claveRenombreParaNum(dia, num)] = {num, nom: c?c.nom:num, eliminado: true};
+    saveClientesRenombrados();
     if(esClienteExtra(dia, num)){
       CLIENTES_EXTRA[dia] = (CLIENTES_EXTRA[dia]||[]).filter(c=>c.num!==num);
       saveClientesExtra();
-    } else {
-      CLIENTES_RENOMBRADOS[claveRenombreParaNum(dia, num)] = {num, nom: c?c.nom:num, eliminado: true};
-      saveClientesRenombrados();
     }
     filtrarClientes(document.getElementById("search").value);
     renderDias();
