@@ -955,7 +955,7 @@ function fsAplicarRemoto(base, valor){
     case "crm_ibero_devoluciones_v1": DEVOLUCIONES = valor||{}; break;
     case "crm_ibero_revisados_v1": REVISADOS = valor||{}; break;
     case "crm_ibero_descuentos_cliente_v1": DESCUENTOS_CLIENTE = valor||{}; break;
-    case "crm_ibero_clientes_renombrados_v1": CLIENTES_RENOMBRADOS = valor||{}; break;
+    case "crm_ibero_clientes_renombrados_v1": CLIENTES_RENOMBRADOS = valor||{}; restaurarCliente8067(); break;
   }
   try{ localStorage.setItem(nsKey(base), JSON.stringify(fsValorLocalActual(base))); }catch(e){}
 }
@@ -1150,6 +1150,19 @@ let CLIENTES_EXTRA = loadClientesExtra();
 function loadClientesRenombrados(){ try{ const s=localStorage.getItem(nsKey("crm_ibero_clientes_renombrados_v1")); return s?JSON.parse(s):{}; }catch(e){ return {}; } }
 function saveClientesRenombrados(){ try{ localStorage.setItem(nsKey("crm_ibero_clientes_renombrados_v1"), JSON.stringify(CLIENTES_RENOMBRADOS)); }catch(e){} fsGuardar("crm_ibero_clientes_renombrados_v1", CLIENTES_RENOMBRADOS); }
 let CLIENTES_RENOMBRADOS = loadClientesRenombrados();
+// Restaura al cliente 8067 (Xiaofeng Chen, Jueves), que se eliminó sin querer.
+// Se marca eliminado:false (no se borra la clave) para que gane al sincronizar.
+function restaurarCliente8067(){
+  try{
+    if(localStorage.getItem(nsKey("crm_ibero_fix_8067"))) return;
+    const e = CLIENTES_RENOMBRADOS["Jueves-8067"];
+    if(e && e.eliminado===true){
+      CLIENTES_RENOMBRADOS["Jueves-8067"] = {...e, eliminado:false};
+      saveClientesRenombrados();
+      localStorage.setItem(nsKey("crm_ibero_fix_8067"), "1");
+    }
+  }catch(err){}
+}
 function clientesDelDia(dia){
   const base=CLIENTES_POR_VENDEDOR[vendedorActual]||{};
   const baseClientes = (base[dia]||[]).filter(c=>!CLIENTES_RENOMBRADOS[`${dia}-${c.num}`]?.eliminado).map(c=>{
@@ -2808,6 +2821,8 @@ function iniciarSesionVendedor(){
   document.getElementById("header-vendedor-nombre").textContent = nombre;
   DATA = loadData();
   CLIENTES_EXTRA = loadClientesExtra();
+  CLIENTES_RENOMBRADOS = loadClientesRenombrados();
+  restaurarCliente8067();
   CLIENTES_INFO = loadClientesInfo();
   COBRANZAS = loadCobranzas();
   COBR_ESTADO = loadCobrEstado();
