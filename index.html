@@ -1152,7 +1152,7 @@ function saveClientesRenombrados(){ try{ localStorage.setItem(nsKey("crm_ibero_c
 let CLIENTES_RENOMBRADOS = loadClientesRenombrados();
 function clientesDelDia(dia){
   const base=CLIENTES_POR_VENDEDOR[vendedorActual]||{};
-  const baseClientes = (base[dia]||[]).map(c=>{
+  const baseClientes = (base[dia]||[]).filter(c=>!CLIENTES_RENOMBRADOS[`${dia}-${c.num}`]?.eliminado).map(c=>{
     const ov = CLIENTES_RENOMBRADOS[`${dia}-${c.num}`];
     return ov ? {num: ov.num, nom: ov.nom} : c;
   });
@@ -1357,7 +1357,7 @@ function filtrarClientes(q) {
         <div><div class="cli-nom">${dot}${c.nom}</div><div class="cli-num">${c.num} ${(()=>{const k=`${diaActual}-${c.num}`;const v=(DATA[k]||[]).find(v=>v.fecha===h&&v.items&&v.items.length);return v?tagSistema(k,v,true):"";})()}</div></div>
         <span class="cli-badge ${visitado?'badge-ok':'badge-pend'}" data-num="${esc(c.num)}" ${visitado?'':`onclick="event.stopPropagation();marcarVisitadoSinPedido('${esc(c.num)}')" title="Marcar como visitado sin pedido"`}>${visitado?'✅ Visitado':'⏳ Pendiente'}</span>
       </div>
-      ${extra?`<button class="cli-del" title="Quitar cliente" onclick="eliminarClienteExtra('${diaActual}','${esc(c.num)}')">✕</button>`:""}
+      <button class="cli-del" title="Eliminar cliente" onclick="eliminarCliente('${diaActual}','${esc(c.num)}')">✕</button>
     </div>`;
   }).join("") : `<div class="empty">Sin clientes para "${q}" el día ${diaActual}.<br>
     <button class="btn btn-ghost" style="margin-top:10px;width:auto;padding:9px 18px" onclick="abrirNuevoCliente()">+ Agregar cliente</button></div>`;
@@ -2667,11 +2667,18 @@ function guardarNuevoCliente(){
   filtrarClientes("");
 }
 
-function eliminarClienteExtra(dia, num){
-  confirmarAccion("¿Quitar este cliente de la ruta?", ()=>{
-    CLIENTES_EXTRA[dia] = (CLIENTES_EXTRA[dia]||[]).filter(c=>c.num!==num);
-    saveClientesExtra();
+function eliminarCliente(dia, num){
+  const c = clientesDelDia(dia).find(c=>c.num===num);
+  confirmarAccion(`¿Eliminar a ${htmlEsc(c?c.nom:num)} de la ruta del ${dia}? Sus pedidos anteriores quedan guardados en el historial.`, ()=>{
+    if(esClienteExtra(dia, num)){
+      CLIENTES_EXTRA[dia] = (CLIENTES_EXTRA[dia]||[]).filter(c=>c.num!==num);
+      saveClientesExtra();
+    } else {
+      CLIENTES_RENOMBRADOS[claveRenombreParaNum(dia, num)] = {num, nom: c?c.nom:num, eliminado: true};
+      saveClientesRenombrados();
+    }
     filtrarClientes(document.getElementById("search").value);
+    renderDias();
   });
 }
 
