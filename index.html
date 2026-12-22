@@ -2199,8 +2199,8 @@ function tagCobro(c, estados){
   return `<span class="sis-tag sis-pend">📤 Pendiente</span>`;
 }
 function cobroBloqueado(c){ const e=COBR_ESTADO[c.id]; return !!(e && e.estado==="cargado"); }
-function metaCobro(c){
-  const e = COBR_ESTADO[c.id];
+function metaCobro(c, estados){
+  const e = (estados||COBR_ESTADO)[c.id];
   return [c.medio||"", c.factura?`Factura ${htmlEsc(c.factura)}`:"Factura más vieja", c.nota?htmlEsc(c.nota):"", e&&e.nota?`Nota: ${htmlEsc(e.nota)}`:""].filter(Boolean).join(" · ");
 }
 
@@ -2354,52 +2354,122 @@ function eliminarCobro(id){
 }
 
 // Pantalla con todos los cobros del vendedor (todos los clientes)
-function nombreClienteDe(vend, key){
+function nombreClienteDe(vend, key, extrasDe){
   const [dia, ...resto] = key.split("-"); const num = resto.join("-");
   const base = (CLIENTES_POR_VENDEDOR[vend]||{})[dia]||[];
-  const extra = vend===vendedorActual ? (CLIENTES_EXTRA[dia]||[]) : [];
+  const extra = vend===vendedorActual ? (CLIENTES_EXTRA[dia]||[]) : ((extrasDe||{})[dia]||[]);
   const c = [...base, ...extra].find(c=>c.num===num);
   return {dia, num, nom: c?c.nom:""};
 }
-function listaCobrosPlana(cobranzas, vend){
+function listaCobrosPlana(cobranzas, vend, extrasDe){
   const out = [];
   Object.keys(cobranzas||{}).forEach(key=>{
-    const cli = nombreClienteDe(vend, key);
+    const cli = nombreClienteDe(vend, key, extrasDe);
     (cobranzas[key]||[]).forEach(c=>out.push({...c, key, ...cli}));
   });
   return out.sort((a,b)=>(b.fecha||"").localeCompare(a.fecha||"") || (b.creado||"").localeCompare(a.creado||""));
 }
-function abrirCobranzasPanel(){ cobranzasFiltro="pendientes"; renderCobranzasPanel(); showScreen("screen-cobranzas"); }
+// EQUIPO DE COBROS: quién ve los cobros de quién en el panel de Cobranzas.
+// Cada uno carga sus cobros con su usuario; acá el que rinde los ve juntos.
+const EQUIPO_COBROS = {
+  "Eduardo Cabrera": ["Alan Ojeda", "María Cabrera"]
+};
+let cobranzasDe = "yo";           // "yo" | nombre de un compañero | "todos"
+const EQ_DATOS = {};              // vend -> {C: cobros, E: estados, X: clientes extra}
+let eqUnsubs = [];
+function equipoDe(vend){ return EQUIPO_COBROS[vend] || []; }
+function primerNombre(v){ return String(v||"").split(" ")[0]; }
+function eqEscuchar(){
+  eqDetener();
+  if(!fsDB || !vendedorActual) return;
+  equipoDe(vendedorActual).forEach(v=>{
+    EQ_DATOS[v] = EQ_DATOS[v] || {C:{}, E:{}, X:{}};
+    const datos = fsDB.collection("vendedores").doc(v).collection("datos");
+    const leerJson = (doc, campo)=>eqUnsubs.push(datos.doc(doc).onSnapshot(snap=>{
+      EQ_DATOS[v][campo] = snap.exists && typeof snap.data().json==="string" ? JSON.parse(snap.data().json) : {};
+      eqRefrescar();
+    }, err=>console.warn("eq", v, doc, err.message)));
+    leerJson("crm_ibero_cobranzas_v1", "C");
+    leerJson("crm_ibero_clientes_extra_v1", "X");
+    eqUnsubs.push(datos.doc("cobranzas_estado").onSnapshot(snap=>{
+      EQ_DATOS[v].E = snap.exists ? (snap.data()||{}) : {};
+      eqRefrescar();
+    }, err=>console.warn("eq", v, "estado", err.message)));
+  });
+}
+function eqDetener(){ eqUnsubs.forEach(u=>{ try{ u(); }catch(e){} }); eqUnsubs = []; }
+function eqRefrescar(){ if(document.getElementById("screen-cobranzas")?.classList.contains("active")) renderCobranzasPanel(); }
+function cobrosDeVendedor(v){
+  if(v===vendedorActual) return listaCobrosPlana(COBRANZAS, v).map(c=>({...c, vend:v, est:COBR_ESTADO}));
+  const d = EQ_DATOS[v] || {C:{}, E:{}, X:{}};
+  return listaCobrosPlana(d.C, v, d.X).map(c=>({...c, vend:v, est:d.E}));
+}
+function esPendiente(c){ const e=c.est[c.id]; return !e || e.estado!=="cargado"; }
+
+function abrirCobranzasPanel(){
+  cobranzasFiltro="pendientes"; cobranzasDe="yo";
+  if(equipoDe(vendedorActual).length) eqEscuchar();
+  renderCobranzasPanel(); showScreen("screen-cobranzas");
+}
 function filtrarCobranzasPanel(f){ cobranzasFiltro=f; renderCobranzasPanel(); }
+function verCobranzasDe(quien){ cobranzasDe=quien; renderCobranzasPanel(); }
+async function marcarCobroPlanilla(vend, id, cargado){
+  try{
+    await window.crmMarcarCobranzaDe(vend, id, cargado ? "cargado" : null);
+    mostrarAviso(cargado ? "Marcado como pasado a la planilla." : "Volvió a pendiente.");
+  }catch(e){ mostrarAviso("No se pudo guardar. Revisá la conexión."); }
+}
 function renderCobranzasPanel(){
   const el = document.getElementById("cobranzas-panel");
   if(!el) return;
-  const todos = listaCobrosPlana(COBRANZAS, vendedorActual);
-  const pend = todos.filter(c=>!COBR_ESTADO[c.id] || COBR_ESTADO[c.id].estado!=="cargado");
+  const equipo = equipoDe(vendedorActual);
+  if(!equipo.includes(cobranzasDe) && cobranzasDe!=="todos") cobranzasDe = "yo";
+  const vends = cobranzasDe==="yo" ? [vendedorActual] : cobranzasDe==="todos" ? [vendedorActual, ...equipo] : [cobranzasDe];
+  const todos = vends.flatMap(cobrosDeVendedor)
+    .sort((a,b)=>(b.fecha||"").localeCompare(a.fecha||"") || (b.creado||"").localeCompare(a.creado||""));
+  const pend = todos.filter(esPendiente);
   const lista = cobranzasFiltro==="pendientes" ? pend : todos;
   const suma = a=>a.reduce((s,c)=>s+(c.monto||0),0);
+  const conEquipo = equipo.length>0;
+  const deQuien = v=>v===vendedorActual ? "Yo" : primerNombre(v);
+  const porPersona = cobranzasDe==="todos" ? [vendedorActual, ...equipo].map(v=>{
+      const p = pend.filter(c=>c.vend===v);
+      return `<div class="cb-meta">${htmlEsc(deQuien(v))}: ${p.length} pendiente${p.length===1?"":"s"} · ${money(suma(p))}</div>`;
+    }).join("") : "";
   el.innerHTML = `
+    ${conEquipo?`<div class="cb-filtros">
+      ${[["yo","Yo"], ...equipo.map(v=>[v, primerNombre(v)]), ["todos","Todos"]].map(([k,t])=>
+        `<button class="${cobranzasDe===k?"sel":""}" onclick="verCobranzasDe('${htmlEsc(k)}')">${htmlEsc(t)}</button>`).join("")}
+    </div>`:""}
     <div class="stats" style="grid-template-columns:repeat(2,1fr)">
       <div class="stat"><div class="stat-val">${pend.length}</div><div class="stat-label">Pendientes</div></div>
       <div class="stat"><div class="stat-val" style="font-size:15px">${money(suma(pend))}</div><div class="stat-label">A rendir</div></div>
     </div>
+    ${porPersona?`<div class="card">${porPersona}</div>`:""}
     <div class="cb-filtros">
       <button class="${cobranzasFiltro==="pendientes"?"sel":""}" onclick="filtrarCobranzasPanel('pendientes')">Pendientes</button>
       <button class="${cobranzasFiltro==="todos"?"sel":""}" onclick="filtrarCobranzasPanel('todos')">Todos</button>
     </div>
     <div class="card">
-      ${lista.length?lista.map(c=>`
+      ${lista.length?lista.map(c=>{
+        const propio = c.vend===vendedorActual;
+        const cargado = !esPendiente(c);
+        const vendArg = htmlEsc(c.vend).replace(/'/g,"\\'");
+        return `
         <div class="hist-item">
           <div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start">
             <div style="min-width:0">
               <div style="font-weight:700">${htmlEsc(c.num)} · ${htmlEsc(c.nom||"Cliente")}</div>
-              <div class="hist-fecha">${fechaDisplay(c.fecha)} ${tagCobro(c)}</div>
-              <div class="cb-meta">${metaCobro(c)}</div>
-              ${c.comprobante?`<button class="cb-link" onclick="verComprobante(null,'${c.id}')">Ver comprobante</button>`:""}
+              <div class="hist-fecha">${fechaDisplay(c.fecha)} ${tagCobro(c, c.est)}${!propio?` <span class="sis-tag sis-pend">👤 ${htmlEsc(primerNombre(c.vend))}</span>`:""}</div>
+              <div class="cb-meta">${metaCobro(c, c.est)}</div>
+              ${c.comprobante?`<button class="cb-link" onclick="verComprobante('${vendArg}','${htmlEsc(c.id)}')">Ver comprobante</button>`:""}
+              ${conEquipo?` <button class="cb-link" onclick="marcarCobroPlanilla('${vendArg}','${htmlEsc(c.id)}',${!cargado})">${cargado?"Volver a pendiente":"Pasado a planilla"}</button>`:""}
             </div>
             <div class="hl-cod" style="white-space:nowrap">${money(c.monto)}</div>
           </div>
-        </div>`).join(""):`<div class="empty">${cobranzasFiltro==="pendientes"?"No hay cobros pendientes. Para registrar uno, entrá al cliente y abrí la pestaña Cobranzas.":"Todavía no hay cobros. Entrá a un cliente y abrí la pestaña Cobranzas para registrar el primero."}</div>`}
+        </div>`;}).join(""):`<div class="empty">${cobranzasDe!=="yo" && cobranzasDe!==vendedorActual
+          ? "No hay cobros para mostrar de esta persona."
+          : cobranzasFiltro==="pendientes"?"No hay cobros pendientes. Para registrar uno, entrá al cliente y abrí la pestaña Cobranzas.":"Todavía no hay cobros. Entrá a un cliente y abrí la pestaña Cobranzas para registrar el primero."}</div>`}
     </div>`;
 }
 
@@ -2861,6 +2931,7 @@ function cambiarVendedor(){
   confirmarAccion("¿Cerrar sesión? Vas a tener que ingresar tu usuario y contraseña de nuevo.", ()=>{
     fsDetenerTodo();
     vendedorActual = null;
+    eqDetener();
     try{ localStorage.removeItem("crm_ibero_vendedor"); }catch(e){}
     renderSelectorVendedor();
     showScreen("screen-vendedor");
